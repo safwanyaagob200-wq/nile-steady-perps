@@ -80,7 +80,7 @@ class TestStrategy(unittest.TestCase):
 
     def test_format_qty(self):
         self.assertEqual(format_qty(0), "0")
-        self.assertEqual(format_qty(1.23456789), "1.234568")
+        self.assertEqual(format_qty(1.23456789), "1.234567")
         self.assertNotIn("e", format_qty(0.000001).lower())
 
     def test_targets_are_flat(self):

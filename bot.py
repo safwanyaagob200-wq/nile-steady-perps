@@ -47,14 +47,30 @@ def _env(name: str, default: str = None, required: bool = False) -> str:
     return v
 
 
+import urllib.error
+from http.client import RemoteDisconnected
+
+
 def _http(method: str, url: str, headers=None, data=None, timeout=30):
     req = urllib.request.Request(url, data=data, method=method)
     for k, v in (headers or {}).items():
         req.add_header(k, v)
     if data is not None and "Content-Type" not in (headers or {}):
         req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.status, r.read().decode()
+    last = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            body = e.read().decode(errors="replace") if hasattr(e, "read") else ""
+            raise RuntimeError(f"HTTP {e.code}: {body[:400]}")
+        except (RemoteDisconnected, urllib.error.URLError, ConnectionError) as e:
+            last = e
+            if attempt < 2:
+                time.sleep(1 if attempt == 0 else 2)
+            continue
+    raise last
 
 
 def _hl_candles(coin: str, hours: int = 96) -> List[float]:
@@ -148,7 +164,7 @@ def run_cycle() -> int:
             "asset_class": "crypto",
             "side": o["side"],
             "type": "market",
-            "qty": format_qty(o["qty"]),
+"qty": format_qty(o["qty"], o["symbol"]),
             "time_in_force": "gtc",
         }
         if dry_run:
@@ -159,9 +175,9 @@ def run_cycle() -> int:
             resp = json.loads(body)
             order = resp.get("order", {})
             receipt = resp.get("receipt", {})
-            print(json.dumps({"symbol": o["symbol"], "side": o["side"], "qty": format_qty(o["qty"]), "client_order_id": coi, "status": order.get("status") or receipt.get("status"), "filled_qty": order.get("filled_qty") or receipt.get("filled_qty")}))
+            print(json.dumps({"symbol": o["symbol"], "side": o["side"], "qty": format_qty(o["qty"], o["symbol"]), "client_order_id": coi, "status": order.get("status") or receipt.get("status"), "filled_qty": order.get("filled_qty") or receipt.get("filled_qty")}))
         except Exception as e:
-            print(json.dumps({"symbol": o["symbol"], "side": o["side"], "qty": format_qty(o["qty"]), "client_order_id": coi, "error": str(e)[:500]}))
+            print(json.dumps({"symbol": o["symbol"], "side": o["side"], "qty": format_qty(o["qty"], o["symbol"]), "client_order_id": coi, "error": str(e)[:500]}))
 
     if not dry_run:
         state["peak_equity"] = max(state.get("peak_equity", 0.0), equity)

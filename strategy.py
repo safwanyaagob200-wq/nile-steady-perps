@@ -105,6 +105,9 @@ def portfolio_targets(equity: float, closes_by_symbol: Dict, peak_equity: float)
     return targets
 
 
+QTY_DECIMALS = {"BTC-PERP.HYPERLIQUID": 5, "ETH-PERP.HYPERLIQUID": 4, "SOL-PERP.HYPERLIQUID": 2}
+
+
 def plan_orders(equity, positions_qty, prices, targets, step_frac=0.015, band_usd=400.0) -> List[dict]:
     if equity is None or equity <= 0:
         return []
@@ -123,7 +126,11 @@ def plan_orders(equity, positions_qty, prices, targets, step_frac=0.015, band_us
             continue
         side = "buy" if step > 0 else "sell"
         qty = abs(step) / price
-        orders.append({"symbol": sym, "side": side, "qty": qty, "notional_usd": abs(step)})
+        decimals = QTY_DECIMALS.get(sym, 6)
+        floored = math.floor(qty * 10 ** decimals) / 10 ** decimals
+        if floored == 0:
+            continue
+        orders.append({"symbol": sym, "side": side, "qty": floored, "notional_usd": abs(step)})
     return orders
 
 
@@ -131,10 +138,17 @@ def targets_are_flat(targets) -> bool:
     return all(abs(v) < 1e-9 for v in (targets or {}).values())
 
 
-def format_qty(qty) -> str:
+def format_qty(qty, symbol=None) -> str:
+    decimals = QTY_DECIMALS.get(symbol, 6) if symbol is not None else 6
+    if symbol is None:
+        decimals = 6
     if qty == 0:
         return "0"
-    s = f"{qty:.6f}"
+    floored = math.floor(qty * 10 ** decimals) / 10 ** decimals
+    if floored == 0:
+        s = "0"
+    else:
+        s = f"{floored:.{decimals}f}"
     s = s.rstrip("0").rstrip(".")
     if s == "" or s == "-":
         return "0"
