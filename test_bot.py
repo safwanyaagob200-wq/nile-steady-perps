@@ -3,8 +3,9 @@ import os
 import tempfile
 import json
 from pathlib import Path
+from unittest import mock
 
-from bot import make_client_order_id, equity_halt, parse_positions
+from bot import make_client_order_id, equity_halt, parse_positions, _fetch_account, run_cycle
 import main as mainmod
 from bind import compute_bind_nonce
 
@@ -40,6 +41,46 @@ class TestBot(unittest.TestCase):
         self.assertEqual(res["BTC-PERP.HYPERLIQUID"], 1.5)
         self.assertEqual(res["ETH-PERP.HYPERLIQUID"], -2.25)
         self.assertNotIn("BAD", res)
+
+    def test_fetch_account(self):
+        responses = [
+            (200, json.dumps({"equity": "100000"})),
+            (200, json.dumps({"items": [{"symbol": "BTC-PERP.HYPERLIQUID", "qty": "0.5"}]})),
+        ]
+        with mock.patch("bot._http", side_effect=responses) as m:
+            equity, items = _fetch_account("https://api.predicted.gg", "test-key")
+        self.assertEqual(equity, 100000.0)
+        self.assertEqual(items, [{"symbol": "BTC-PERP.HYPERLIQUID", "qty": "0.5"}])
+        self.assertEqual(m.call_args_list[0][0][0], "GET")
+        self.assertTrue(m.call_args_list[0][0][1].endswith("/v1/account"))
+        self.assertEqual(m.call_args_list[1][0][0], "GET")
+        self.assertTrue(m.call_args_list[1][0][1].endswith("/v1/positions"))
+
+    def test_run_cycle_dry_run_with_key(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            state_path = Path(state_dir) / "state.json"
+            calls = []
+
+            def fake_http(method, url, headers=None, data=None, timeout=30):
+                calls.append((method, url))
+                if url.endswith("/v1/account"):
+                    return 200, json.dumps({"equity": "100000"})
+                if url.endswith("/v1/positions"):
+                    return 200, json.dumps({"items": [{"symbol": "BTC-PERP.HYPERLIQUID", "qty": "0.5"}]})
+                return 200, "{}"
+
+            env = {
+                "DRY_RUN": "1",
+                "CT_API_KEY": "test-key",
+                "RACE_COMMIT8": "abcdef12",
+                "BOT_STATE": str(state_path),
+            }
+            with mock.patch.dict(os.environ, env, clear=False), \
+                 mock.patch("bot._http", side_effect=fake_http), \
+                 mock.patch("bot._hl_candles", return_value=[100.0 + i for i in range(96)]):
+                rc = run_cycle()
+            self.assertEqual(rc, 0)
+            self.assertFalse(any(m == "POST" and "/v1/orders" in u for m, u in calls))
 
     def test_main_invalid_json(self):
         with tempfile.TemporaryDirectory() as botdir, tempfile.TemporaryDirectory() as outdir:

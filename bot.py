@@ -193,6 +193,9 @@ def parse_positions(items) -> dict:
             continue
         result[sym] = qty
     return result
+
+
+def _fetch_account(api_url: str, api_key: str) -> tuple:
     headers = {"Authorization": f"Bearer {api_key}", "User-Agent": "nile-steady-perps/1.0"}
     s1, b1 = _http("GET", f"{api_url}/v1/account", headers=headers)
     acct = json.loads(b1)
